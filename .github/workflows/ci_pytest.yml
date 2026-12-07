@@ -1,0 +1,12 @@
+name: Automated DevSecOps Audit & Pytest
+on: [push, pull_request]
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install boto3 pytest
+      - run: python -m py_compile Subject-01-AWS-Network-Firewall-Developer-Guide/*.py
