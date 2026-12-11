@@ -24,3 +24,4 @@
 | [`code_18_anfw_state_table_flow_capture_and_flush_ops.py`](./Subject-01-AWS-Network-Firewall-Developer-Guide/code_18_anfw_state_table_flow_capture_and_flush_ops.py) | Notes [5, 29] |
 | [`code_19_anfw_eve_json_logging_s3_cw_firehose_guard.py`](./Subject-01-AWS-Network-Firewall-Developer-Guide/code_19_anfw_eve_json_logging_s3_cw_firehose_guard.py) | Notes [2, 8, 17, 23, 24, 25, 26] |
 | [`code_20_anfw_kms_fail_closed_privatelink_and_quotas.py`](./Subject-01-AWS-Network-Firewall-Developer-Guide/code_20_anfw_kms_fail_closed_privatelink_and_quotas.py) | Notes [4, 5, 20, 21, 22, 28, 29] |
+- [Subject-02-AWS-Verified-Access-User-Guide](./Subject-02-AWS-Verified-Access-User-Guide/README.md) — 20 Hardened Guards (`Notes [1–59]`)
