@@ -148,3 +148,85 @@
 * **Account Lock:** Set `export EXPECTED_ACCOUNT_ID="<12-digit-id>"`; `verify_account_lock()` blocks mismatches immediately.
 * **Strict vs. Relaxed Tuning:** Keep `FirewallFailOpen="DISABLED"`, `TTL=60` on failover/health checks, and `ConfidenceThreshold="HIGH"`; switch firewall rules to `ALERT` only during staged testing.
 * **Kill-Switch Teardown:** Run `cleanup_resources(...)` in reverse order (disassociate VPCs/rules -> delete rules/records -> delete groups/zones).
+
+## Part II: Per-Code Production Control, Mutation & Kill-Switch Manual (Codes 01–20)
+
+### 1. `code_01_domain_registration_circular_lock.py`
+* **Input & Trigger:** Set `EXPECTED_ACCOUNT_ID` and run `register_hardened_domain(domain, root_email, contact)` in `us-east-1`.
+* **Mutation & Kill-Switch:** Tune `AutoRenew=True/False` or `DurationInYears` (1–10); run `cleanup_resources(domain_name)` to disable auto-renewal (registrations are non-refundable).
+
+### 2. `code_02_public_hosted_zone_guardrails.py`
+* **Input & Trigger:** Run `create_guarded_public_zone(domain, tier="ADVANCED")` to provision a guarded public zone.
+* **Mutation & Kill-Switch:** Switch `tier` between `"STANDARD"` and `"ADVANCED"`; clear all non-default records and run `cleanup_resources(zone_id)` within 12 hours to avoid monthly fees.
+
+### 3. `code_03_private_split_view_dns_manager.py`
+* **Input & Trigger:** Ensure VPC `enableDnsHostnames=True`, then run `provision_private_split_zone(domain, vpc_id, region)`.
+* **Mutation & Kill-Switch:** Attach additional VPCs via `associate_vpc_with_hosted_zone`; disassociate secondary VPCs first and call `cleanup_resources(zone_id, secondary_vpc)` to delete.
+
+### 4. `code_04_record_set_protection_lock.py`
+* **Input & Trigger:** Run `upsert_protected_security_records(zone_id, domain, ca_domain="amazon.com")` to lock CAA and SPF records.
+* **Mutation & Kill-Switch:** Update `ca_domain` before switching Certificate Authorities; call `cleanup_resources(zone_id, domain, ca_domain)` after removing record set protections.
+
+### 5. `code_05_dnssec_kms_signing_chain.py`
+* **Input & Trigger:** Provide an asymmetric `ECC_NIST_P256` KMS ARN in `us-east-1` and call `enable_zone_dnssec(zone_id, kms_arn)`.
+* **Mutation & Kill-Switch:** Never exceed 7-day record TTLs; for teardown, remove parent DS records first, wait for DS TTL expiry, then run `cleanup_resources(zone_id, ksk_name)`.
+
+### 6. `code_06_subdomain_dangling_delegation_guard.py`
+* **Input & Trigger:** Pass parent and child zone IDs with trailing-dot FQDN to `delegate_verified_subdomain(...)`.
+* **Mutation & Kill-Switch:** Lower TTL to `60` during migrations; always run `cleanup_resources(parent_zone_id, subdomain_fqdn, ns_list)` before deleting the child zone to prevent takeover.
+
+### 7. `code_07_alias_zero_cost_apex_router.py`
+* **Input & Trigger:** Run `bind_apex_alias_target(zone_id, apex, target_zone_id, target_dns, eval_health=True)` (`False` for CloudFront).
+* **Mutation & Kill-Switch:** Prepend `dualstack.` for cross-account ALB/CLB targets; run `cleanup_resources(zone_id, apex, target_zone_id, target_dns)` to remove the alias.
+
+### 8. `code_08_az_affinity_latency_router.py`
+* **Input & Trigger:** Call `configure_latency_az_record(zone_id, fqdn, region, ip_addr, set_id, health_check_id)` with unique `SetIdentifier`.
+* **Mutation & Kill-Switch:** Adjust `TTL` (`60` with health checks, `3600` without); call `cleanup_resources(zone_id, fqdn, region, ip_addr, set_id)` to remove the regional record.
+
+### 9. `code_09_geoproximity_ip_cidr_router.py`
+* **Input & Trigger:** Run `deploy_ip_cidr_collection(name, location_name, cidr_blocks)` (location <=16 chars, no `0.0.0.0/0`).
+* **Mutation & Kill-Switch:** Update CIDR blocks via `PUT`/`DELETE_IF_EXISTS`; run `cleanup_resources(collection_id, location_name, cidr_blocks)` to purge blocks before deleting the collection.
+
+### 10. `code_10_active_passive_failover_guard.py`
+* **Input & Trigger:** Provide a valid `primary_hc_id` and distinct IPs to `setup_active_passive_failover(...)`.
+* **Mutation & Kill-Switch:** Keep `TTL=60` for rapid DR cutover; run `cleanup_resources(zone_id, fqdn, primary_ip, secondary_ip, primary_hc_id)` to delete both failover records.
+
+### 11. `code_11_endpoint_health_check_sni_guard.py`
+* **Input & Trigger:** Run `create_sni_https_health_check(fqdn, resource_path="/health", search_str="OK")` against public endpoints only.
+* **Mutation & Kill-Switch:** Adjust `FailureThreshold` (1–10) or `RequestInterval` (`10` vs `30`); unbind from DNS records before calling `cleanup_resources(health_check_id)`.
+
+### 12. `code_12_calculated_health_check_quorum.py`
+* **Input & Trigger:** Pass 1–256 child health check IDs and quorum `min_healthy` to `create_calculated_quorum_check(...)`.
+* **Mutation & Kill-Switch:** Set `Inverted=True` during maintenance to force unhealthy status without deletion; run `cleanup_resources(health_check_id)` to delete.
+
+### 13. `code_13_traffic_flow_nested_policy_engine.py`
+* **Input & Trigger:** Run `deploy_traffic_flow_policy(policy_name, primary_ip, backup_ip)` using format `2023-05-09`.
+* **Mutation & Kill-Switch:** Create new immutable versions for rollbacks; run `cleanup_resources(policy_id, version, instance_id)` (instances must be deleted before versions).
+
+### 14. `code_14_vpc_resolver_hybrid_endpoints.py`
+* **Input & Trigger:** Pass >=2 multi-AZ subnet IPs and security group IDs to `create_encrypted_resolver_endpoint(...)` (`DoH-FIPS` for `INBOUND` only).
+* **Mutation & Kill-Switch:** Security groups cannot be modified post-creation; remove dependent rules first and run `cleanup_resources(endpoint_id)` to stop hourly ENI billing.
+
+### 15. `code_15_resolver_forwarding_delegation_rules.py`
+* **Input & Trigger:** Run `deploy_conditional_forwarding_rule(rule_name, domain, endpoint_id, target_ips, vpc_id)` (explicit domains only, no `.`).
+* **Mutation & Kill-Switch:** Share rules via AWS RAM; disassociate from all VPCs and run `cleanup_resources(rule_id, vpc_id)` to delete.
+
+### 16. `code_16_dns_firewall_walled_garden_blocker.py`
+* **Input & Trigger:** Pass trusted `allowed_domains` and `vpc_id` to `build_walled_garden_firewall(...)` (`Priority=100 ALLOW`, `200 BLOCK`).
+* **Mutation & Kill-Switch:** Switch action to `"ALERT"` for dry-run testing; run `cleanup_resources(state)` to disassociate VPC, delete rules, group, and domain lists in reverse order.
+
+### 17. `code_17_dns_firewall_dga_tunneling_shield.py`
+* **Input & Trigger:** Run `enforce_ai_dns_shield(group_name, vpc_id, confidence="HIGH")` to block DGA/tunneling and lock `FirewallFailOpen="DISABLED"`.
+* **Mutation & Kill-Switch:** Tune `ConfidenceThreshold` (`LOW`/`MEDIUM`/`HIGH`); disassociate from VPC and call `cleanup_resources(rule_group_id)` to remove.
+
+### 18. `code_18_route53_profiles_multi_vpc_sync.py`
+* **Input & Trigger:** Run `deploy_route53_profile(profile_name, vpc_id, priority=100)` with unique priority `100–9900`.
+* **Mutation & Kill-Switch:** Swap profile priorities in 3 steps using a temporary unused integer; run `cleanup_resources(profile_id, vpc_id)` to disassociate and delete.
+
+### 19. `code_19_global_resolver_anycast_access_guard.py`
+* **Input & Trigger:** Run `build_global_resolver_blueprint(name, regions, allowed_cidrs, token_ttl_days=90)` with >=2 regions and no `0.0.0.0/0`.
+* **Mutation & Kill-Switch:** Rotate access tokens every <=90 days and disable DNS views to halt traffic immediately; run `cleanup_resources(resolver_id)` after deleting child views/rules.
+
+### 20. `code_20_dns_query_logging_asff_telemetry.py`
+* **Input & Trigger:** Pass valid S3, CloudWatch Logs, or Firehose ARN to `enable_vpc_dns_query_logging(name, dest_arn, vpc_id)`.
+* **Mutation & Kill-Switch:** Use one destination per type per VPC; run `cleanup_resources(config_id, vpc_id)` to disassociate the VPC and delete the log config.
