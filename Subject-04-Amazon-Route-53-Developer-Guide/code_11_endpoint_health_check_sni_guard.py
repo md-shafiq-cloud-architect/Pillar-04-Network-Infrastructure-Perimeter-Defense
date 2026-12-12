@@ -1,0 +1,62 @@
+# Topic: Endpoint HTTPS Health Check with SNI & String Matching Guard
+# Keywords/Synonyms: CreateHealthCheck, HTTPS, EnableSNI, SearchString, FailureThreshold
+# Cloud, Pillar & Subject: AWS | Pillar-04-Network-Infrastructure-Perimeter-Defense | Subject-04-Amazon-Route-53-Developer-Guide
+# Linked Notes: Subject-04 -> Notes [42, 43, 44, 58]
+
+import os
+import uuid
+import boto3
+from botocore.exceptions import ClientError
+
+EXPECTED_ACCOUNT_ID = os.getenv("EXPECTED_ACCOUNT_ID", "123456789012")
+LEAST_PRIVILEGE_POLICY = {
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Effect": "Allow",
+            "Action": ["route53:CreateHealthCheck", "route53:GetHealthCheck", "route53:DeleteHealthCheck"],
+            "Resource": "*"
+        }
+    ]
+}
+
+def verify_account_lock(sts_client=None):
+    client = sts_client or boto3.client("sts")
+    acct = client.get_caller_identity().get("Account")
+    if acct != EXPECTED_ACCOUNT_ID:
+        raise PermissionError(f"Account mismatch: {acct} != {EXPECTED_ACCOUNT_ID}")
+    return True
+
+def create_sni_https_health_check(fqdn, resource_path="/health", search_str="OK", r53_client=None):
+    verify_account_lock()
+    if fqdn.startswith("10.") or fqdn.startswith("192.168.") or fqdn.startswith("127."):
+        raise ValueError("Route 53 health checkers cannot probe private or loopback IPs")
+    if len(search_str) > 255:
+        raise ValueError("SearchString cannot exceed 255 characters")
+    client = r53_client or boto3.client("route53")
+    try:
+        resp = client.create_health_check(
+            CallerReference=f"hc-{uuid.uuid4()}",
+            HealthCheckConfig={
+                "FullyQualifiedDomainName": fqdn,
+                "Port": 443,
+                "Type": "HTTPS_STR_MATCH",
+                "ResourcePath": resource_path,
+                "SearchString": search_str,
+                "RequestInterval": 30,
+                "FailureThreshold": 3,
+                "EnableSNI": True
+            }
+        )
+        return resp["HealthCheck"]["Id"]
+    except ClientError as exc:
+        raise RuntimeError(f"Health check creation failed: {exc}") from exc
+
+def cleanup_resources(health_check_id=None, r53_client=None):
+    client = r53_client or boto3.client("route53")
+    if health_check_id:
+        try:
+            client.delete_health_check(HealthCheckId=health_check_id)
+        except ClientError:
+            pass
+    return {"status": "cleaned", "health_check_id": health_check_id}
