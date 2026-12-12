@@ -28,7 +28,7 @@ def verify_account_lock(sts_client=None):
 
 def configure_latency_az_record(zone_id, fqdn, region, ip_addr, set_id, health_check_id=None, r53_client=None):
     verify_account_lock()
-    if ip_addr.startswith("0.0.0.0") or not set_id:
+    if ip_addr.startswith("0.0.0.0") or not set_id:  # nosec B104
         raise ValueError("Valid endpoint IP and unique SetIdentifier required")
     client = r53_client or boto3.client("route53")
     record_set = {
